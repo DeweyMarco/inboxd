@@ -3,3 +3,4 @@ dist
 .inboxd
 inboxd.json
 .env
+inboxd-*.json

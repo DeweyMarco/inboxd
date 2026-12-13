@@ -19,8 +19,12 @@ export interface Config {
   address: string;
   /** Display name used in the From header. */
   name?: string;
-  imap: ServerConfig;
-  smtp: ServerConfig;
+  imap?: ServerConfig;
+  smtp?: ServerConfig;
+  relay?: import("./relay.js").Relay;
+  owner?: string;
+  contacts?: Record<string, string>;
+  configPath?: string;
   /**
    * Senders allowed to wake the agent. Exact addresses or "*@domain.com".
    * Mail from anyone else is left unread and ignored. Email is a prompt
@@ -29,6 +33,7 @@ export interface Config {
   allowFrom: string[];
   /** Only accept mail whose Authentication-Results header shows dkim=pass for the sender's domain. */
   requireDkim?: boolean;
+  authservId?: string;
   /** Stop auto-replying once a thread has bounced between agents this many times. */
   maxHops?: number;
   /**
@@ -74,10 +79,11 @@ export function loadConfig(path = process.env.INBOXD_CONFIG ?? "inboxd.json"): C
     timeoutSeconds: 1800,
     requireDkim: false,
     ...raw,
+    configPath: full,
     stateDir: resolve(base, raw.stateDir ?? ".inboxd"),
   };
-  if (!cfg.address || !cfg.imap || !cfg.smtp || !cfg.agent) {
-    throw new Error("Config needs address, imap, smtp and agent");
+  if (!cfg.address || (!cfg.relay && (!cfg.imap || !cfg.smtp)) || !cfg.agent) {
+    throw new Error("Config needs address, relay or IMAP/SMTP, and agent");
   }
   if (!Array.isArray(cfg.allowFrom) || cfg.allowFrom.length === 0) {
     throw new Error("Config needs a non-empty allowFrom list");

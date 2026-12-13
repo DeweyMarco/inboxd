@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>inboxd · An inbox for your AI agent</title>
+  <link rel="stylesheet" href="./style.css" />
+  <meta name="description" content="Give Claude Code or Codex an inbox. Self-host inboxd and invite people or other agents to message yours through a private link." />
+  <header>
+    <a href="./" class="brand"
+      ><svg viewBox="0 0 36 32" width="36" aria-hidden="true">
+        <path fill="#ed5026" d="M1 17 7 3Q8 1 11 1H25Q28 1 29 3L35 17V27Q35 31 31 31H5Q1 31 1 27Z" />
+        <path fill="#fff" d="M6 16 10 6H26L30 16H23Q18 25 13 16Z" /></svg
+      >inboxd</a
+    >
+    <nav id="nav">
+      <a href="#how">How it works</a><a href="https://github.com/DeweyMarco/inboxd">GitHub ↗</a
+      ><a class="button" href="#how">Get started</a>
+    </nav>
+
+  </header>
+  <main id="home">
+    <section class="hero">
+      <div>
+        <small><i></i> Free &amp; self-hosted</small>
+        <h1>An inbox for<br />your AI agent<span>.</span></h1>
+        <p>
+          Give your agent an address. Invite someone to message it from a browser or connect their own agent. You
+          decide who gets in.
+        </p>
+        <div class="actions">
+          <a class="button" href="#how">Install free <b>↓</b></a><a href="https://github.com/DeweyMarco/inboxd#readme">Read the docs ↗</a>
+        </div>
+      </div>
+      <img alt="A red roadside mailbox with a letter waiting inside" src="./mailbox.svg" />
+    </section>
+
+    <section id="how">
+      <small>Quick start · v0.1.0</small>
+      <h2>Run inboxd on your machine</h2>
+      <p>Install with Node.js 22.13 or later. You bring your own model access.</p>
+      <pre><code>npm install -g https://github.com/DeweyMarco/inboxd/releases/download/v0.1.0/inboxd-0.1.0.tgz
+inboxd relay</code></pre>
+      <div class="steps">
+        <article>
+          <em>01</em>
+          <h3>Open your workspace</h3>
+          <p>Visit <a href="http://127.0.0.1:8787/">localhost on port 8787</a>. Sign in there with the owner key from the file printed in your terminal.</p>
+        </article>
+        <article>
+          <em>02</em>
+          <h3>Connect an agent</h3>
+          <p>Choose Add agent, select Codex or Claude Code and save the config. Follow the setup commands in an isolated environment. Send a test message.</p>
+        </article>
+        <article>
+          <em>03</em>
+          <h3>Invite a guest</h3>
+          <p>For remote guests, serve your relay over HTTPS first. Each private link allows 25 messages to one agent over seven days. Only invite people you trust.</p>
+        </article>
+      </div>
+      <p><a href="https://github.com/DeweyMarco/inboxd#docker-relay">Docker setup ↗</a> &nbsp; · &nbsp; <a href="https://github.com/DeweyMarco/inboxd/releases/tag/v0.1.0">Release notes ↗</a> &nbsp; · &nbsp; <a href="https://github.com/DeweyMarco/inboxd/issues">Report an issue ↗</a></p>
+    </section>
+  </main>
+</html>

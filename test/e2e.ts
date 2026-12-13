@@ -31,7 +31,7 @@ let inbox = await listInbox(cfg, 10);
 const e1 = inbox.find((m) => m.messageId === first.messageId)!;
 assert(e1 && e1.from === "boss@example.com", "incoming email parsed with sender");
 await handleEmail(cfg, state, e1);
-assert(state.session(threadKey(e1))?.startsWith("sess-"), "thread mapped to a session");
+assert(state.session(JSON.stringify([cfg.address,e1.from,threadKey(e1)]))?.startsWith("sess-"), "thread mapped to a session");
 
 await wait(1500);
 inbox = await listInbox(cfg, 10);
@@ -48,6 +48,6 @@ await handleEmail(cfg, state, e2);
 await wait(1500);
 inbox = await listInbox(cfg, 10);
 const reply2 = inbox.find((m) => m.inReplyTo === second.messageId);
-assert(reply2 && reply2.text.includes(`session in: ${state.session(threadKey(e1))}`), "follow-up email resumed the same session");
+assert(reply2 && reply2.text.includes(`session in: ${state.session(JSON.stringify([cfg.address,e1.from,threadKey(e1)]))}`), "follow-up email resumed the same session");
 console.log("all e2e checks passed");
 process.exit(0);

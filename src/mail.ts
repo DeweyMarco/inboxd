@@ -1,3 +1,4 @@
+import { rpc, mailboxes } from "./relay.js";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { simpleParser, type ParsedMail } from "mailparser";
@@ -23,23 +24,21 @@ export interface Email {
 
 export function imapClient(cfg: Config): ImapFlow {
   return new ImapFlow({
-    host: cfg.imap.host,
-    port: cfg.imap.port,
-    secure: cfg.imap.secure,
-    auth: { user: cfg.imap.user, pass: cfg.imap.pass },
+    host: cfg.imap!.host,
+    port: cfg.imap!.port,
+    secure: cfg.imap!.secure,
+    auth: { user: cfg.imap!.user, pass: cfg.imap!.pass },
     logger: process.env.INBOXD_DEBUG ? undefined : false,
   });
 }
 
-let transport: ReturnType<typeof nodemailer.createTransport> | undefined;
 function smtp(cfg: Config) {
-  transport ??= nodemailer.createTransport({
-    host: cfg.smtp.host,
-    port: cfg.smtp.port,
-    secure: cfg.smtp.secure,
-    auth: { user: cfg.smtp.user, pass: cfg.smtp.pass },
+  return nodemailer.createTransport({
+    host: cfg.smtp!.host,
+    port: cfg.smtp!.port,
+    secure: cfg.smtp!.secure,
+    auth: { user: cfg.smtp!.user, pass: cfg.smtp!.pass },
   });
-  return transport;
 }
 
 function asList(v: string | string[] | undefined): string[] {
@@ -48,20 +47,27 @@ function asList(v: string | string[] | undefined): string[] {
 }
 
 /** True when a provider-added Authentication-Results header shows DKIM passing for the From domain. */
-function dkimPasses(parsed: ParsedMail, fromAddr: string): boolean {
+function dkimPasses(parsed: ParsedMail, fromAddr: string, authservId?: string): boolean {
   const domain = fromAddr.split("@")[1]?.toLowerCase();
-  const raw = parsed.headers.get("authentication-results");
-  const headers = (Array.isArray(raw) ? raw : raw ? [raw] : []).map(String);
-  return headers.some((h) => {
-    const m = h.match(/dkim=pass[^;]*header\.(?:d|i)=@?([^\s;]+)/i);
-    return !!m && !!domain && (m[1].toLowerCase() === domain || domain.endsWith("." + m[1].toLowerCase()));
+  if (!domain || parsed.from?.value.length !== 1) return false;
+  // Trust only the topmost result supplied by the receiving mail service.
+  const first = parsed.headerLines.find((h) => h.key === "authentication-results");
+  if (!first) return false;
+  const [service, ...checks] = first.line
+    .replace(/^authentication-results:/i, "")
+    .trim()
+    .split(";");
+  if (authservId && service.trim().toLowerCase() !== authservId.toLowerCase()) return false;
+  return checks.some((check) => {
+    const match = check.match(/^\s*dkim=pass\b[^;]*?\bheader\.(?:d|i)=@?([^\s;]+)/i);
+    return match?.[1].toLowerCase() === domain;
   });
 }
 
-export async function parseEmail(uid: number, source: Buffer, seen: boolean): Promise<Email> {
+export async function parseEmail(uid: number, source: Buffer, seen: boolean, authservId?: string): Promise<Email> {
   const p = await simpleParser(source);
   const fromAddr = p.from?.value[0]?.address ?? "";
-  const to = Array.isArray(p.to) ? p.to.map((t) => t.text).join(", ") : p.to?.text ?? "";
+  const to = Array.isArray(p.to) ? p.to.map((t) => t.text).join(", ") : (p.to?.text ?? "");
   const hopHeader = p.headers.get(HOP_HEADER.toLowerCase());
   return {
     uid,
@@ -75,7 +81,7 @@ export async function parseEmail(uid: number, source: Buffer, seen: boolean): Pr
     inReplyTo: p.inReplyTo,
     references: asList(p.references),
     hop: Number(hopHeader ?? 0) || 0,
-    dkimPass: dkimPasses(p, fromAddr),
+    dkimPass: dkimPasses(p, fromAddr, authservId),
     seen,
   };
 }
@@ -92,9 +98,11 @@ export interface SendOptions {
   inReplyTo?: string;
   references?: string[];
   hop?: number;
+  key?: string;
 }
 
 export async function sendEmail(cfg: Config, o: SendOptions): Promise<string> {
+  if (cfg.relay) return rpc<string>(cfg.relay, "send", o);
   const info = await smtp(cfg).sendMail({
     from: cfg.name ? { name: cfg.name, address: cfg.address } : cfg.address,
     to: o.to,
@@ -107,8 +115,9 @@ export async function sendEmail(cfg: Config, o: SendOptions): Promise<string> {
   return info.messageId;
 }
 
-export async function replyTo(cfg: Config, e: Email, text: string): Promise<string> {
+export async function replyTo(cfg: Config, e: Email, text: string, key?: string): Promise<string> {
   return sendEmail(cfg, {
+    key,
     to: e.from,
     subject: /^re:/i.test(e.subject) ? e.subject : `Re: ${e.subject}`,
     text,
@@ -120,6 +129,7 @@ export async function replyTo(cfg: Config, e: Email, text: string): Promise<stri
 
 /** List recent messages without marking them read. */
 export async function listInbox(cfg: Config, limit = 20, unreadOnly = false): Promise<Email[]> {
+  if (cfg.relay) return mailboxes(cfg.relay, { limit, unread: unreadOnly });
   const client = imapClient(cfg);
   await client.connect();
   const lock = await client.getMailboxLock("INBOX");
@@ -139,6 +149,7 @@ export async function listInbox(cfg: Config, limit = 20, unreadOnly = false): Pr
 }
 
 export async function readEmail(cfg: Config, uid: number): Promise<Email | undefined> {
+  if (cfg.relay) return (await mailboxes(cfg.relay, { uid }))[0];
   const client = imapClient(cfg);
   await client.connect();
   const lock = await client.getMailboxLock("INBOX");

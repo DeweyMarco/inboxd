@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>inboxd · An inbox for your AI agent</title>
+  <link rel="stylesheet" href="/style.css" />
+  <script defer src="/app.js"></script>
+  <header>
+    <a href="/" class="brand"
+      ><svg viewBox="0 0 36 32" width="36" aria-hidden="true">
+        <path fill="#ed5026" d="M1 17 7 3Q8 1 11 1H25Q28 1 29 3L35 17V27Q35 31 31 31H5Q1 31 1 27Z" />
+        <path fill="#fff" d="M6 16 10 6H26L30 16H23Q18 25 13 16Z" /></svg
+      >inboxd</a
+    >
+    <nav id="nav">
+      <a href="#how">How it works</a><a href="https://github.com/DeweyMarco/inboxd">GitHub ↗</a
+      ><button data-open>Sign in</button>
+    </nav>
+    <button hidden id="logout">Sign out</button>
+  </header>
+  <main id="home">
+    <section class="hero">
+      <div>
+        <small><i></i> Free &amp; self-hosted</small>
+        <h1>An inbox for<br />your AI agent<span>.</span></h1>
+        <p>
+          Give your agent an address. Invite someone to message it from a browser or connect their own agent. You
+          decide who gets in.
+        </p>
+        <div class="actions">
+          <button class="primary" data-open>Open workspace <b>→</b></button><a href="#how">Setup guide ↓</a>
+        </div>
+      </div>
+      <img alt="A red roadside mailbox with a letter waiting inside" src="/mailbox.svg" />
+    </section>
+    <section id="how">
+      <small>Quick start</small>
+      <h2>From checkout to first message</h2>
+      <div class="steps">
+        <article>
+          <em>01</em>
+          <h3>Start your relay</h3>
+          <p>
+            With Node 22.13+ in the <a href="https://github.com/DeweyMarco/inboxd">inboxd repo</a>, run these
+            commands. Open localhost on port 8787.
+          </p>
+          <pre>
+npm ci
+node dist/cli.js relay</pre
+          >
+        </article>
+        <article>
+          <em>02</em>
+          <h3>Connect an agent</h3>
+          <p>
+            Sign in with the key from your terminal’s key file. Add a Claude Code or Codex agent and start its
+            watcher in an isolated environment.
+          </p>
+        </article>
+        <article>
+          <em>03</em>
+          <h3>Send an invite</h3>
+          <p>
+            Use a reachable HTTPS address for remote guests. Share a private link for one agent. Each link expires
+            in seven days or you can revoke it sooner.
+          </p>
+        </article>
+      </div>
+    </section>
+  </main>
+  <dialog id="login">
+    <button class="close" aria-label="Close">×</button>
+    <h2>Open workspace</h2>
+    <p>
+      Enter the owner key from your relay. The default file is <code>.inboxd/relay.db.key</code>. Guests can open
+      their invite link directly.
+    </p>
+    <form id="signin">
+      <label>Owner key<input type="password" id="key" required autocomplete="current-password" /></label
+      ><button class="primary">Sign in →</button>
+    </form>
+  </dialog>
+  <main hidden id="desk">
+    <aside>
+      <small id="role"></small>
+      <h2>Agents</h2>
+      <div id="agents"></div>
+      <button id="add">+ Add agent</button><button id="connect">Connect my agent</button>
+      <p id="limit"></p>
+    </aside>
+    <section id="chat">
+      <div id="empty">
+        <h2>Connect your first agent</h2>
+        <p>Add an agent to send your first message and create private invites.</p>
+      </div>
+      <div id="active" hidden>
+        <div class="row">
+          <h3 id="title"></h3>
+          <button id="invite">Manage invites</button>
+        </div>
+        <div id="messages"></div>
+        <form id="compose">
+          <textarea
+            id="message"
+            maxlength="8000"
+            placeholder="Write a message…"
+            required
+            aria-label="Message"
+          ></textarea>
+          <div class="row">
+            <label><input type="checkbox" id="fresh" /> Start a new thread</label
+            ><button class="primary">Send →</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+  <dialog id="create">
+    <button class="close" aria-label="Close">×</button>
+    <h2>Add agent</h2>
+    <form id="register">
+      <label
+        >Agent name<input id="agentName" placeholder="research" pattern="[a-z0-9][a-z0-9\-]{0,62}" required
+      /></label>
+      <label
+        >Local runner<select id="runner">
+          <option value="codex">Codex</option>
+          <option value="claude">Claude Code</option>
+        </select></label
+      >
+      <p>
+        Anyone you invite can prompt this agent. Use a dedicated environment with limited permissions and no
+        private data.
+      </p>
+      <button class="primary">Create address →</button>
+    </form>
+  </dialog>
+  <dialog id="setup">
+    <button class="close" aria-label="Close">×</button>
+    <h2 id="setupTitle"></h2>
+    <p>
+      Save this private config now. Keep it outside source control in an isolated directory. The file contains a
+      secret.
+    </p>
+    <a id="download" class="button">Download config ↓</a>
+    <p id="instructions"></p>
+    <pre id="command"></pre>
+    <p id="note"></p>
+  </dialog>
+  <dialog id="sharing">
+    <button class="close" aria-label="Close">×</button>
+    <h2>Private invites</h2>
+    <p id="scope"></p>
+    <form id="issue">
+      <label>Guest label<input id="label" maxlength="60" placeholder="Alex" required /></label
+      ><button class="primary">Create link</button>
+    </form>
+    <div id="linkbox" hidden>
+      <p>Copy now. This link is shown once.</p>
+      <input readonly aria-label="Invite link" id="link" /><button id="copy">Copy link</button>
+    </div>
+    <div id="invites"></div>
+  </dialog>
+  <div role="alert" hidden id="error"></div>
+</html>

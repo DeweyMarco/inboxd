@@ -1,6 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { delegate, directory } from "./actions.js";
+import { withQueue } from "./queue.js";
 import type { Config } from "./config.js";
 import { listInbox, readEmail, sendEmail, type Email } from "./mail.js";
 
@@ -8,7 +10,16 @@ const summary = (e: Email) =>
   `[uid ${e.uid}]${e.seen ? "" : " (unread)"} ${e.date.toISOString()} from ${e.from}: ${e.subject}`;
 
 const full = (e: Email) =>
-  [`uid: ${e.uid}`, `message-id: ${e.messageId}`, `from: ${e.from}`, `to: ${e.to}`, `subject: ${e.subject}`, `date: ${e.date.toISOString()}`, "", e.text].join("\n");
+  [
+    `uid: ${e.uid}`,
+    `message-id: ${e.messageId}`,
+    `from: ${e.from}`,
+    `to: ${e.to}`,
+    `subject: ${e.subject}`,
+    `date: ${e.date.toISOString()}`,
+    "",
+    e.text,
+  ].join("\n");
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
@@ -16,7 +27,7 @@ const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
  * Lets an interactive agent session use its inbox directly: email another
  * agent or a person, check for replies, read a message.
  */
-export async function serveMcp(cfg: Config): Promise<void> {
+export async function serveMcp(cfg: Config, session?: string): Promise<void> {
   const server = new McpServer(
     { name: "inboxd", version: "0.1.0" },
     {
@@ -25,6 +36,7 @@ export async function serveMcp(cfg: Config): Promise<void> {
         "It is separate from your user's personal email address. When someone asks for your email address, or how to reach or email you or this agent, give them",
         `${cfg.address}, never the user's personal address.`,
         "Use send_email to message people or other agents from that inbox, and list_inbox / read_email to check for replies.",
+        "Use find_agent for contacts. On watcher runs use delegate or ask with the run_id in your prompt, then end the turn. Only the watcher sends the staged request and resumes on reply.",
         `Only these senders can wake you by email: ${cfg.allowFrom.join(", ")}.`,
       ].join(" "),
     },
@@ -42,7 +54,13 @@ export async function serveMcp(cfg: Config): Promise<void> {
       },
     },
     async ({ to, subject, body, in_reply_to }) => {
-      const id = await sendEmail(cfg, { to, subject, text: body, inReplyTo: in_reply_to, references: in_reply_to ? [in_reply_to] : undefined });
+      const id = await sendEmail(cfg, {
+        to,
+        subject,
+        text: body,
+        inReplyTo: in_reply_to,
+        references: in_reply_to ? [in_reply_to] : undefined,
+      });
       return text(`sent, message-id ${id}`);
     },
   );
@@ -80,5 +98,56 @@ export async function serveMcp(cfg: Config): Promise<void> {
     async () => text(`address: ${cfg.address}\nallowFrom: ${cfg.allowFrom.join(", ")}`),
   );
 
+  server.registerTool(
+    "find_agent",
+    {
+      description:
+        "Search the private directory by address or capability. Verify recipients against your allowlist.",
+      inputSchema: { query: z.string().optional() },
+    },
+    async ({ query }) => text(JSON.stringify(await directory(cfg, query))),
+  );
+
+  const request = { subject: z.string().min(1), body: z.string().min(1), run_id: z.string().uuid().optional() };
+  for (const name of ["delegate", "ask"] as const) {
+    server.registerTool(
+      name,
+      {
+        description:
+          (name === "delegate" ? "Assign work" : "Ask a question") +
+          " during a watcher run or linked session. Pass the prompt's run_id if present. Stop after staging one request.",
+        inputSchema: { ...request, to: z.email() },
+      },
+      async ({ to, subject, body, run_id }) => text(delegate(cfg, to, subject, body, run_id, session)),
+    );
+  }
+  server.registerTool(
+    "check_status",
+    { description: "Recent local jobs and delivery failures.", inputSchema: {} },
+    async () => text(JSON.stringify(withQueue(cfg, (q) => q.status()))),
+  );
+  server.registerTool(
+    "notify_owner",
+    {
+      description: "Email a one-way update to the configured owner.",
+      inputSchema: { subject: z.string(), body: z.string() },
+    },
+    async ({ subject, body }) => {
+      if (!cfg.owner) throw new Error("Configure owner first");
+      return text(await sendEmail(cfg, { to: cfg.owner, subject, text: body }));
+    },
+  );
+  server.registerTool(
+    "request_approval",
+    {
+      description:
+        "Ask the owner for a decision during a watcher run or linked session. Stop until they answer. Read their decision before acting.",
+      inputSchema: request,
+    },
+    async ({ subject, body, run_id }) => {
+      if (!cfg.owner) throw new Error("Configure owner first");
+      return text(delegate(cfg, cfg.owner, "Approval requested: " + subject, body, run_id, session));
+    },
+  );
   await server.connect(new StdioServerTransport());
 }

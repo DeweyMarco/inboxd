@@ -10,13 +10,20 @@
     "build": "tsc",
     "prepare": "tsc",
     "dev": "tsx src/cli.ts",
-    "test:e2e": "tsx test/e2e.ts"
+    "test:e2e": "tsx test/e2e.ts",
+    "test": "npm run build && tsx --test test/*.test.ts",
+    "demo": "npm run build && tsx --test --test-name-pattern=handoff test/team.test.ts"
   },
   "license": "MIT",
-  "files": ["dist", "README.md", "LICENSE"],
+  "files": [
+    "dist",
+    "public",
+    "README.md",
+    "LICENSE"
+  ],
   "repository": "github:DeweyMarco/inboxd",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13.0"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
