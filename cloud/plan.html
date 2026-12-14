@@ -1,3 +1,28 @@
+<div id="switcher" hidden>
+  <select id="workspaceChoice" aria-label="Choose workspace"></select>
+  <button id="memberCode">Copy my member code</button>
+  <span role="status" id="copied"></span>
+</div>
+<dialog id="memberDialog">
+  <button class="close" aria-label="Close">×</button>
+  <h2>Team members</h2>
+  <p>
+    Members can read and send messages in all shared agent conversations. Only
+    you can manage billing, keys and guest links.
+  </p>
+  <strong id="seatCount"></strong>
+  <div id="roster"></div>
+  <form id="addMember">
+    <p>
+      Ask your teammate to sign in at /pro and copy their member code. Confirm
+      who sent it before granting access.
+    </p>
+    <label
+      >Member code<input required id="newMember" autocomplete="off"
+    /></label>
+    <button class="primary">Add to team</button>
+  </form>
+</dialog>
 <main id="home">
   <section class="hero" id="plan">
     <div>
@@ -17,6 +42,10 @@
         own machine with your own model account.
       </p>
       <p>Each invite lasts seven days or 25 sends. Revoke it anytime.</p>
+      <p id="teamsOffer" hidden>
+        Teams · $49/month for 5 people and 15 agents. Share conversations with
+        your teammates.
+      </p>
       <strong id="status" role="status">Checking availability…</strong>
       <div class="actions">
         <a hidden id="github" class="button" href="/auth/github"
@@ -24,6 +53,9 @@
         >
         <button hidden class="primary" id="checkout">
           Subscribe for $19/month
+        </button>
+        <button hidden id="teamsCheckout">
+          Subscribe to Teams for $49/month
         </button>
         <button hidden id="portal">Manage billing</button>
         <button hidden id="sync">Refresh status</button>

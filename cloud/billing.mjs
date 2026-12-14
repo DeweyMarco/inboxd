@@ -15,7 +15,10 @@ export const provider = (env) =>
   });
 
 // Always refresh from Stripe. A stale webhook must never restore canceled access.
-async function refresh(db, account, stripe, price) {
+async function refresh(db, account, stripe, env) {
+  const valid = (i) =>
+    i.price.id === env.STRIPE_PRICE ||
+    (!!env.STRIPE_TEAMS_PRICE && i.price.id === env.STRIPE_TEAMS_PRICE);
   const revision = await db.first(
     "UPDATE accounts SET revision=revision+1 WHERE id=? RETURNING revision",
     account.id,
@@ -25,18 +28,21 @@ async function refresh(db, account, stripe, price) {
     status: "all",
     limit: 100,
   });
-  const matches = subscriptions.data.filter((s) =>
-    s.items.data.some((i) => i.price.id === price),
-  );
+  const matches = subscriptions.data.filter((s) => s.items.data.some(valid));
   const current =
     matches.find((s) => s.status === "active") ||
     matches.find((s) => !["canceled", "incomplete_expired"].includes(s.status));
-  const item = current?.items.data.find((i) => i.price.id === price);
+  const item = current?.items.data.find(valid);
   const until =
     current?.status === "active" ? item.current_period_end * 1000 : 0;
   const status = current?.status ?? "inactive";
   const updated = await db.first(
-    "UPDATE accounts SET status=?,paid_until=? WHERE id=? AND revision=? RETURNING *",
+    "UPDATE accounts SET plan=?,status=?,paid_until=? WHERE id=? AND revision=? RETURNING *",
+    item
+      ? item.price.id === env.STRIPE_PRICE
+        ? "pro"
+        : "teams"
+      : account.plan,
     status,
     until,
     account.id,
@@ -72,13 +78,13 @@ export async function webhook(raw, req, env, db, stripe) {
         customer,
       );
       if (account?.billing_mode === mode(env))
-        await refresh(db, account, stripe, env.STRIPE_PRICE);
+        await refresh(db, account, stripe, env);
     }
   }
   return Response.json(true);
 }
 
-export async function billing(op, account, env, db, stripe) {
+export async function billing(op, account, env, db, stripe, plan = "pro") {
   const back = origin + "/pro";
   if (op === "portal") {
     check(account.customer, 400, "No billing account");
@@ -89,19 +95,24 @@ export async function billing(op, account, env, db, stripe) {
     return Response.json({ url: session.url });
   }
   if (op === "sync") {
-    if (account.customer) await refresh(db, account, stripe, env.STRIPE_PRICE);
+    if (account.customer) await refresh(db, account, stripe, env);
     return Response.json(true);
   }
-  const price = await stripe.prices.retrieve(env.STRIPE_PRICE);
+  check(plan === "pro" || plan === "teams", 400, "Unknown plan");
+  const team = plan === "teams";
+  const id = team ? env.STRIPE_TEAMS_PRICE : env.STRIPE_PRICE;
+  check(id && (!team || id !== env.STRIPE_PRICE), 503, "Plan unavailable");
+  const price = await stripe.prices.retrieve(id);
   check(
     price.active &&
       price.currency === "usd" &&
-      price.unit_amount === 1900 &&
+      price.id === id &&
+      price.unit_amount === (team ? 4900 : 1900) &&
       price.recurring?.interval === "month" &&
       price.recurring.interval_count === 1 &&
       price.recurring.usage_type === "licensed",
     503,
-    "Pro pricing is unavailable.",
+    "Subscription pricing is unavailable.",
   );
   if (!account.customer) {
     const customer = await stripe.customers.create(
@@ -116,20 +127,31 @@ export async function billing(op, account, env, db, stripe) {
     );
     account = await db.first("SELECT * FROM accounts WHERE id=?", account.id);
   }
-  account = await refresh(db, account, stripe, env.STRIPE_PRICE);
+  account = await refresh(db, account, stripe, env);
   check(
     !active(account) && account.status === "inactive",
     409,
     "An existing subscription needs attention. Open billing.",
   );
+  if (!team && account.plan === "teams") {
+    const boxes = await db.first(
+      "SELECT count(*) n FROM boxes WHERE account=? AND target IS NULL",
+      account.id,
+    );
+    check(
+      boxes.n <= 5,
+      409,
+      "This workspace has more than five agents. Renew Teams.",
+    );
+  }
   // Identical retries reuse the same Checkout session until it expires.
   for (let attempt = 0; attempt < 2; attempt++) {
     const saved = await db.first(
-      "SELECT session FROM checkouts WHERE account=? AND generation=?",
+      "SELECT session,plan FROM checkouts WHERE account=? AND generation=?",
       account.id,
       account.checkout,
     );
-    const session = saved
+    let session = saved
       ? await stripe.checkout.sessions.retrieve(saved.session)
       : await stripe.checkout.sessions.create(
           {
@@ -143,11 +165,16 @@ export async function billing(op, account, env, db, stripe) {
         );
     if (!saved)
       await db.run(
-        "INSERT INTO checkouts(account,session,generation) VALUES(?,?,?) ON CONFLICT(account) DO UPDATE SET session=excluded.session,generation=excluded.generation WHERE checkouts.generation<excluded.generation",
+        "INSERT INTO checkouts(account,session,generation,plan) VALUES(?,?,?,?) ON CONFLICT(account) DO UPDATE SET session=excluded.session,plan=excluded.plan,generation=excluded.generation WHERE checkouts.generation<excluded.generation",
         account.id,
         session.id,
         account.checkout,
+        plan,
       );
+    if (saved && saved.plan !== plan && session.status === "open") {
+      // Only one open subscription checkout may exist per customer.
+      session = await stripe.checkout.sessions.expire(saved.session);
+    }
     if (session.status === "open") return Response.json({ url: session.url });
     if (session.status === "complete") {
       const subscription =

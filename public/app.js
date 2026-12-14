@@ -1,6 +1,9 @@
 const $ = (id) => document.getElementById(id);
 const hosted = !!$("plan");
 const home = hosted ? "/pro" : "/";
+const selectedTeam = hosted
+  ? new URLSearchParams(location.search).get("team")
+  : null;
 let token =
   new URLSearchParams(location.hash.slice(1)).get("invite") ||
   sessionStorage.keyToken;
@@ -35,6 +38,12 @@ function action(id, fn) {
 async function api(method, data = {}) {
   if (!window.isSecureContext)
     throw Error("Use HTTPS or open the relay on localhost.");
+  if (
+    selectedTeam &&
+    !token &&
+    ["workspace", "history", "send"].includes(method)
+  )
+    data = { ...data, team: selectedTeam };
   const r = await fetch("/v1/" + method, {
     method: "POST",
     redirect: "error",
@@ -92,22 +101,34 @@ async function openDesk(select) {
   $("login")?.close();
   $("home").hidden = $("nav").hidden = true;
   $("desk").hidden = $("logout").hidden = false;
-  $("role").textContent = workspace.owner ? "Workspace" : "Guest access";
+  $("role").textContent = workspace.member
+    ? "Shared inbox"
+    : workspace.owner
+      ? "Workspace"
+      : "Guest access";
   $("add").hidden = $("invite").hidden = !workspace.owner;
-  $("connect").hidden = workspace.owner;
+  $("connect").hidden = workspace.owner || !!workspace.member;
   $("limit").textContent = workspace.owner
     ? ""
     : workspace.remaining +
       " sends left · Expires " +
       new Date(workspace.expires).toLocaleDateString();
-  if (hosted && workspace.owner) {
-    $("manage").hidden = false;
+  if (hosted && (workspace.owner || workspace.member)) {
+    if (workspace.member) {
+      $("empty").querySelector("h2").textContent = "No agents yet";
+      $("empty").querySelector("p").textContent =
+        "The team owner can connect an agent.";
+    }
+    $("members").hidden = !workspace.owner || workspace.limit <= 5;
+    $("manage").hidden = !workspace.owner;
     $("limit").textContent =
       workspace.agents.length +
-      "/5 agents · " +
+      "/" +
+      workspace.limit +
+      " agents · " +
       workspace.messages +
       " messages";
-    $("add").disabled = workspace.agents.length >= 5;
+    $("add").disabled = workspace.agents.length >= workspace.limit;
   }
   peer = select || peer || workspace.agents[0]?.address;
   $("agents").replaceChildren();

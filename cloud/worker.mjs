@@ -1,3 +1,4 @@
+import { teamOwner, workspaces, members, teamAgents } from "./teams.mjs";
 import { z } from "zod";
 import {
   dbFor,
@@ -86,16 +87,52 @@ async function route(req, env, url, request, stripeFactory) {
       configured: configured(env),
       mode: enabled && compatible ? tier : "off",
       login: account?.login,
+      memberCode: account?.id,
+      teamsAvailable:
+        tier !== "off" &&
+        !!env.STRIPE_TEAMS_PRICE &&
+        env.STRIPE_TEAMS_PRICE !== env.STRIPE_PRICE,
+      teams: account
+        ? await workspaces(db, account, tier, env.TEST_GITHUB_ID)
+        : [],
       active: !!(enabled && compatible && account && active(account)),
       status: account?.status,
       customer: !!account?.customer,
     });
   check(account, 403, "Access denied");
+  if (input.team !== undefined) {
+    check(
+      !bearer && ["workspace", "send", "history"].includes(op),
+      403,
+      "Owner required",
+    );
+    const owner = await teamOwner(
+      db,
+      account,
+      input.team,
+      tier,
+      env.TEST_GITHUB_ID,
+    );
+    return Response.json(
+      await relay(op, input, owner.id, null, db, teamAgents, account.login),
+    );
+  }
   check(enabled && compatible, 503, "Billing unavailable");
   if (!bearer && ["checkout", "sync", "portal"].includes(op))
-    return billing(op, account, env, db, stripeFactory(env));
-  check(active(account), 402, "Active Pro subscription required");
-  return Response.json(await relay(op, input, account.id, box, db));
+    return billing(op, account, env, db, stripeFactory(env), input.plan);
+  check(active(account), 402, "Active subscription required");
+  if (!bearer && ["members", "addMember", "removeMember"].includes(op))
+    return Response.json(await members(db, account, op, input));
+  return Response.json(
+    await relay(
+      op,
+      input,
+      account.id,
+      box,
+      db,
+      account.plan === "teams" ? teamAgents : 5,
+    ),
+  );
 }
 export function createHandler({
   request = fetch,

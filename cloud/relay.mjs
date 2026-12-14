@@ -11,7 +11,7 @@ const send = z.object({
   hop: z.number().int().nonnegative().optional(),
   key: z.string().min(1).max(128).optional(),
 });
-export async function relay(op, input, id, box, db) {
+export async function relay(op, input, id, box, db, limit = 5, member) {
   const domain = id + "." + new URL(origin).hostname,
     owner = "owner@console." + domain,
     from = box?.address ?? owner,
@@ -58,22 +58,25 @@ export async function relay(op, input, id, box, db) {
         token = random();
       check(
         await db.run(
-          "INSERT OR IGNORE INTO boxes(address,account,secret,label) SELECT ?,?,?,? WHERE (SELECT count(*) FROM boxes WHERE account=? AND target IS NULL)<5",
+          "INSERT OR IGNORE INTO boxes(address,account,secret,label) SELECT ?,?,?,? WHERE (SELECT count(*) FROM boxes WHERE account=? AND target IS NULL)<?",
           address,
           id,
           await digest(token),
           z.string().max(300).default("").parse(input.description),
           id,
+          limit,
         ),
         409,
-        "Name taken or five-agent limit reached.",
+        "Name taken or workspace agent limit reached.",
       );
       return { address, token };
     }
     case "workspace":
       return {
         address: from,
-        owner: !box,
+        owner: !box && !member,
+        member: !!member,
+        limit,
         agents: await contacts(),
         expires: box?.expires,
         remaining: guest
@@ -85,13 +88,14 @@ export async function relay(op, input, id, box, db) {
           ? (await db.first("SELECT count(*) n FROM mail WHERE account=?", id))
               .n
           : undefined,
-        invites: box
-          ? []
-          : await db.all(
-              "SELECT address,target,label,expires FROM boxes WHERE account=? AND expires>? ORDER BY expires DESC",
-              id,
-              Date.now(),
-            ),
+        invites:
+          box || member
+            ? []
+            : await db.all(
+                "SELECT address,target,label,expires FROM boxes WHERE account=? AND expires>? ORDER BY expires DESC",
+                id,
+                Date.now(),
+              ),
       };
     case "invite": {
       const target = z.email().parse(input.target),
@@ -167,7 +171,7 @@ export async function relay(op, input, id, box, db) {
       const data = {
         from,
         to: m.to,
-        text: m.text,
+        text: member ? "[" + member + "] " + m.text : m.text,
         subject: m.subject,
         messageId,
         date: new Date(),

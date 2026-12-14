@@ -1,10 +1,17 @@
 for (const [button, op] of [
-  ["checkout", "checkout"],
   ["portal", "portal"],
   ["manage", "portal"],
 ]) {
   action(button, async () => location.assign((await api(op)).url));
 }
+for (const [button, plan] of [
+  ["checkout", "pro"],
+  ["teamsCheckout", "teams"],
+])
+  action(button, async () =>
+    location.assign((await api("checkout", { plan })).url),
+  );
+
 action("sync", async () => {
   await api("sync");
   location.replace(home);
@@ -19,6 +26,23 @@ async function startPro() {
   }
   const user = await api("account");
   $("logout").hidden = !user.login;
+  $("teamsOffer").hidden = !user.teamsAvailable;
+  if (user.login && (user.teamsAvailable || user.teams.length)) {
+    $("switcher").hidden = false;
+    action("memberCode", async () => {
+      await navigator.clipboard.writeText(user.memberCode);
+      $("copied").textContent = "Copied. Share with your team owner.";
+    });
+    const picker = $("workspaceChoice");
+    picker.add(new Option("Personal · " + user.login, ""));
+    for (const team of user.teams)
+      picker.add(new Option("Team · " + team.login, team.id));
+    picker.value = selectedTeam || "";
+    picker.onchange = () =>
+      location.assign(home + (picker.value ? "?team=" + picker.value : ""));
+    if (selectedTeam && picker.value === selectedTeam) return openDesk();
+  }
+  if (selectedTeam) return location.replace(home);
   if (user.active) return openDesk();
   if (!user.login && user.configured) {
     $("github").hidden = false;
@@ -44,6 +68,8 @@ async function startPro() {
         user.status +
         ". Check billing or refresh your status.");
   $("checkout").hidden = !available;
+  $("teamsCheckout").hidden = !available || !user.teamsAvailable;
+  if (test) $("teamsCheckout").textContent = "Try Teams test checkout";
   if (test) $("checkout").textContent = "Try test checkout";
   $("portal").hidden = $("sync").hidden = !user.customer;
 }
@@ -66,4 +92,32 @@ $("create").addEventListener("close", () => {
   $("agentName").value = "";
   $("create").querySelector("h2").textContent = "Add agent";
   $("register").querySelector("button").textContent = "Create address →";
+});
+
+function roster(rows) {
+  $("roster").replaceChildren();
+  $("seatCount").textContent =
+    rows.length + 1 + " of 5 seats used, including you";
+  $("addMember").hidden = rows.length >= 4;
+  for (const person of rows) {
+    const row = element("div", "", "row");
+    const remove = element("button", "Remove");
+    remove.onclick = async () => {
+      try {
+        roster(await api("removeMember", { member: person.id }));
+      } catch (error) {
+        report(error);
+      }
+    };
+    row.append(element("span", "@" + person.login), remove);
+    $("roster").append(row);
+  }
+}
+action("members", async () => {
+  roster(await api("members"));
+  $("memberDialog").showModal();
+});
+action("addMember", async () => {
+  roster(await api("addMember", { member: $("newMember").value.trim() }));
+  $("newMember").value = "";
 });

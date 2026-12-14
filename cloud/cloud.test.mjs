@@ -123,7 +123,7 @@ function fixture() {
     await rpc(user, "sync");
     return user;
   }
-  return { env, db, get, call, rpc, login, pay, price, subscriptions };
+  return { env, db, get, call, rpc, login, pay, price, subscriptions, stripe };
 }
 const bearer = (b) => ({ authorization: "Bearer " + b.token });
 test("OAuth state, CSRF, test access, price and session checks", async () => {
@@ -225,4 +225,100 @@ test("isolated workspaces, invite quotas, retries, replies and scoped acknowledg
   env.STRIPE_KEY = "sk_test_example";
   db.exec("UPDATE accounts SET paid_until=0");
   assert.equal((await call(bearer(replacement), "list")).status, 402);
+});
+
+test("Teams checkout requires a configured price and expires an abandoned Pro session", async () => {
+  const { env, stripe, login, rpc, call, price } = fixture();
+  const user = await login();
+  const choice = { plan: "teams" };
+  assert.equal((await call(user, "checkout", choice)).status, 503);
+  await rpc(user, "checkout");
+  env.STRIPE_TEAMS_PRICE = "price_team";
+  assert.equal((await call(user, "checkout", choice)).status, 503);
+  stripe.prices.retrieve = () => ({
+    ...price,
+    id: "price_team",
+    unit_amount: 4900,
+  });
+  const events = [];
+  stripe.checkout.sessions.expire = (id) => {
+    events.push(id);
+    return { status: "expired" };
+  };
+  stripe.checkout.sessions.create = (params) => {
+    events.push(params.line_items[0].price);
+    return { id: "cs_2", status: "open", url: "https://checkout.stripe.com/" };
+  };
+  await rpc(user, "checkout", choice);
+  await rpc(user, "checkout", choice);
+  assert.deepEqual(events, ["cs_1", "price_team"]);
+});
+
+test("Teams enforces seats, agent quotas, role boundaries and revocation", async () => {
+  const { env, pay, rpc, call, login, price, subscriptions, db } = fixture();
+  env.STRIPE_TEAMS_PRICE = "price_team";
+  const owner = await pay();
+  assert.equal((await call(owner, "members")).status, 403);
+  subscriptions[0].items.data[0].price = {
+    ...price,
+    id: "price_team",
+    unit_amount: 4900,
+  };
+  await rpc(owner, "sync");
+  const agent = await rpc(owner, "provision", { name: "first" });
+  for (let i = 1; i < 15; i++)
+    await rpc(owner, "provision", { name: "agent" + i });
+  assert.equal((await call(owner, "provision", { name: "extra" })).status, 409);
+  const user = await login(2);
+  const member = (await rpc(user, "account")).memberCode;
+  await rpc(owner, "addMember", { member });
+  for (let i = 3; i <= 5; i++)
+    await rpc(owner, "addMember", {
+      member: (await rpc(await login(i), "account")).memberCode,
+    });
+  const outsider = await login(6);
+  assert.equal(
+    (
+      await call(owner, "addMember", {
+        member: (await rpc(outsider, "account")).memberCode,
+      })
+    ).status,
+    409,
+  );
+  const team = (await rpc(user, "account")).teams[0].id;
+  const ws = await rpc(user, "workspace", { team });
+  assert.equal(ws.owner, false);
+  assert.equal(ws.agents.length, 15);
+  for (const op of [
+    "portal",
+    "members",
+    "rotate",
+    "invite",
+    "provision",
+    "checkout",
+  ])
+    assert.equal((await call(user, op, { team })).status, 403);
+  for (const who of [outsider, bearer(agent)])
+    assert.equal((await call(who, "workspace", { team })).status, 403);
+  await rpc(user, "send", {
+    team,
+    to: agent.address,
+    text: "hello",
+    subject: "test",
+  });
+  assert.equal(
+    (await rpc(owner, "history", { peer: agent.address }))[0].text,
+    "[user2] hello",
+  );
+  await rpc(owner, "removeMember", { member });
+  assert.equal(
+    (await call(user, "history", { team, peer: agent.address })).status,
+    403,
+  );
+  await rpc(owner, "addMember", { member });
+  env.TEST_GITHUB_ID = "6";
+  assert.equal((await call(user, "workspace", { team })).status, 403);
+  env.TEST_GITHUB_ID = "1";
+  db.exec("UPDATE accounts SET paid_until=0");
+  assert.equal((await call(user, "workspace", { team })).status, 403);
 });

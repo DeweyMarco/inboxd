@@ -23,7 +23,7 @@ const page = read("../public/index.html")
   .replace(/<dialog id="login">.*?<\/dialog>/s, "")
   .replace(
     '<p id="limit"></p>',
-    '<p id="limit"></p><button hidden id="manage">Manage billing</button><button hidden id="rotate">Replace agent key</button>',
+    '<p id="limit"></p><button hidden id="members">Manage team</button><button hidden id="manage">Manage billing</button><button hidden id="rotate">Replace agent key</button>',
   );
 if (
   page.includes("data-open") ||
@@ -31,13 +31,20 @@ if (
   !page.includes('id="manage"')
 )
   throw Error("Review workspace template");
-writeFileSync("site/pro.html", page);
+writeFileSync(
+  "site/pro.html",
+  page.replace(/(\/(?:app\.js|pro\.js|style\.css))"/g, '$1?v=2"'),
+);
 cpSync("../public/app.js", "site/app.js");
 cpSync("pro.js", "site/pro.js");
 writeFileSync(
   "site/style.css",
   read("../public/style.css") +
     `
+#switcher { width:min(1160px,89%); margin:18px auto 0; display:flex; align-items:center; gap:16px; flex-wrap:wrap }
+#switcher select { width:auto; max-width:100%; margin:0 }
+#roster .row { margin:10px 0; overflow-wrap:anywhere }
+#memberDialog p { margin:16px 0 }
 #plan { gap: 5vw }
 #plan h1 { font-size: clamp(44px,5.2vw,74px) }
 #plan article { background:white; border:1px solid #dbdcd3; padding:clamp(18px,3vw,44px); border-radius:20px }
