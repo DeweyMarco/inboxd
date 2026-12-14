@@ -1,0 +1,10 @@
+{
+  "name": "inboxd",
+  "pages_build_output_dir": "./site",
+  "compatibility_date": "2026-01-01",
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "inboxd-pro",
+    "database_id": "2af27c00-c52f-4a13-8200-3196efb94cb0"
+  }]
+}

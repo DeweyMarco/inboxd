@@ -1,6 +1,10 @@
 const $ = (id) => document.getElementById(id);
-let token = new URLSearchParams(location.hash.slice(1)).get("invite") || sessionStorage.keyToken;
-if (location.hash.startsWith("#invite=")) history.replaceState(null, "", "/");
+const hosted = !!$("plan");
+const home = hosted ? "/pro" : "/";
+let token =
+  new URLSearchParams(location.hash.slice(1)).get("invite") ||
+  sessionStorage.keyToken;
+if (location.hash.startsWith("#invite=")) history.replaceState(null, "", home);
 let workspace,
   peer,
   latestReply,
@@ -29,25 +33,35 @@ function action(id, fn) {
   });
 }
 async function api(method, data = {}) {
-  if (!window.isSecureContext) throw Error("Use HTTPS or open the relay on localhost.");
+  if (!window.isSecureContext)
+    throw Error("Use HTTPS or open the relay on localhost.");
   const r = await fetch("/v1/" + method, {
     method: "POST",
     redirect: "error",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+    },
     body: JSON.stringify(data),
   });
   if (!r.ok) {
-    if (r.status === 403 && workspace) {
+    if ([402, 403].includes(r.status) && workspace) {
       sessionStorage.removeItem("keyToken");
-      location.replace("/");
+      location.replace(home);
       throw Error("Access expired");
     }
-    throw Error(r.status === 403 ? "Invalid key or expired invite" : await r.text());
+    throw Error(
+      r.status === 403 ? "Invalid key or expired invite" : await r.text(),
+    );
   }
   return r.json();
 }
-document.querySelectorAll("[data-open]").forEach((btn) => (btn.onclick = () => $("login").showModal()));
-document.querySelectorAll(".close").forEach((btn) => (btn.onclick = () => btn.closest("dialog").close()));
+document
+  .querySelectorAll("[data-open]")
+  .forEach((btn) => (btn.onclick = () => $("login").showModal()));
+document
+  .querySelectorAll(".close")
+  .forEach((btn) => (btn.onclick = () => btn.closest("dialog").close()));
 document.querySelectorAll("dialog").forEach(
   (el) =>
     (el.onclose = () => {
@@ -55,14 +69,16 @@ document.querySelectorAll("dialog").forEach(
       document.body.append($("error"));
     }),
 );
-action("logout", () => {
+action("logout", async () => {
+  if (hosted && !token) await api("logout");
   sessionStorage.removeItem("keyToken");
-  location.replace("/");
+  location.replace(home);
 });
-action("signin", async () => {
-  token = $("key").value.trim();
-  await openDesk();
-});
+if (!hosted)
+  action("signin", async () => {
+    token = $("key").value.trim();
+    await openDesk();
+  });
 function element(tag, text, cls = "") {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -71,9 +87,9 @@ function element(tag, text, cls = "") {
 }
 async function openDesk(select) {
   workspace = await api("workspace");
-  sessionStorage.keyToken = token;
-  $("key").value = "";
-  $("login").close();
+  if (token) sessionStorage.keyToken = token;
+  if (!hosted) $("key").value = "";
+  $("login")?.close();
   $("home").hidden = $("nav").hidden = true;
   $("desk").hidden = $("logout").hidden = false;
   $("role").textContent = workspace.owner ? "Workspace" : "Guest access";
@@ -81,11 +97,26 @@ async function openDesk(select) {
   $("connect").hidden = workspace.owner;
   $("limit").textContent = workspace.owner
     ? ""
-    : workspace.remaining + " sends left · Expires " + new Date(workspace.expires).toLocaleDateString();
+    : workspace.remaining +
+      " sends left · Expires " +
+      new Date(workspace.expires).toLocaleDateString();
+  if (hosted && workspace.owner) {
+    $("manage").hidden = false;
+    $("limit").textContent =
+      workspace.agents.length +
+      "/5 agents · " +
+      workspace.messages +
+      " messages";
+    $("add").disabled = workspace.agents.length >= 5;
+  }
   peer = select || peer || workspace.agents[0]?.address;
   $("agents").replaceChildren();
   for (const { address } of workspace.agents) {
-    const btn = element("button", address.split("@")[0], peer === address ? "selected" : "");
+    const btn = element(
+      "button",
+      address.split("@")[0],
+      peer === address ? "selected" : "",
+    );
     btn.onclick = () => {
       if (address !== peer) {
         $("message").value = "";
@@ -95,6 +126,7 @@ async function openDesk(select) {
     };
     $("agents").append(btn);
   }
+  if (hosted) $("rotate").hidden = !workspace.owner || !peer;
   $("active").hidden = !peer;
   $("empty").hidden = !!peer;
   if (peer) {
@@ -114,7 +146,10 @@ async function refresh() {
   latestReply = rows.at(-1)?.from === peer ? rows.at(-1) : undefined;
   if (!rows.length)
     messages.append(
-      element("p", "No messages yet. Send a message to start a thread. Replies appear here when the agent runs."),
+      element(
+        "p",
+        "No messages yet. Send a message to start a thread. Replies appear here when the agent runs.",
+      ),
     );
   for (const row of rows) {
     const mine = row.from !== peer;
@@ -124,7 +159,10 @@ async function refresh() {
         "small",
         (mine ? "You" : peer.split("@")[0]) +
           " · " +
-          new Date(row.date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          new Date(row.date).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
       ),
     );
     messages.append(bubble);
@@ -153,14 +191,19 @@ function setup(account, guest) {
   const config = {
     address: account.address,
     relay: { url: location.origin, token: account.token },
-    allowFrom: guest ? [peer] : [workspace.address, "*@guest." + account.address.split("@")[1]],
+    allowFrom: guest
+      ? [peer]
+      : [workspace.address, "*@guest." + account.address.split("@")[1]],
     owner: guest ? undefined : workspace.address,
     stateDir: ".inboxd/" + name,
     pollSeconds: 2,
     agent: {
       type: guest ? "codex" : $("runner").value,
       cwd: guest ? "." : "./workspace",
-      args: !guest && $("runner").value === "codex" ? ["--skip-git-repo-check"] : [],
+      args:
+        !guest && $("runner").value === "codex"
+          ? ["--skip-git-repo-check"]
+          : [],
     },
   };
   $("setupTitle").textContent = guest ? "Connect your agent" : "Start " + name;
@@ -186,7 +229,10 @@ function setup(account, guest) {
   $("setup").showModal();
 }
 action("register", async () => {
-  const account = await api("provision", { name: $("agentName").value, managed: true });
+  const account =
+    hosted && $("agentName").readOnly
+      ? await api("rotate", { address: peer })
+      : await api("provision", { name: $("agentName").value, managed: true });
   $("create").close();
   setup(account, false);
   await openDesk(account.address);
@@ -198,7 +244,13 @@ async function invites() {
   for (const item of data.invites.filter((i) => i.target === peer)) {
     const row = element("div", "", "row"),
       btn = element("button", "Revoke");
-    row.append(element("p", item.label + " · until " + new Date(item.expires).toLocaleDateString()), btn);
+    row.append(
+      element(
+        "p",
+        item.label + " · until " + new Date(item.expires).toLocaleDateString(),
+      ),
+      btn,
+    );
     btn.onclick = async () => {
       try {
         await api("revoke", { address: item.address });
@@ -226,7 +278,7 @@ action("invite", async () => {
 });
 action("issue", async () => {
   const data = await api("invite", { target: peer, label: $("label").value });
-  $("link").value = location.origin + "/#invite=" + data.token;
+  $("link").value = location.origin + home + "#invite=" + data.token;
   $("label").value = "";
   $("linkbox").hidden = false;
   $("copy").textContent = "Copy link";
@@ -239,7 +291,11 @@ action("copy", async () => {
 });
 if (token)
   openDesk().catch((e) => {
-    $("login").showModal();
+    if (hosted) {
+      sessionStorage.removeItem("keyToken");
+      $("status").textContent =
+        "Could not open this invite. Ask the owner for a new link.";
+    } else $("login").showModal();
     report(e);
   });
 setInterval(() => {
