@@ -322,3 +322,25 @@ test("Teams enforces seats, agent quotas, role boundaries and revocation", async
   db.exec("UPDATE accounts SET paid_until=0");
   assert.equal((await call(user, "workspace", { team })).status, 403);
 });
+
+test("live checkout requires explicit activation and stays isolated from test billing", async () => {
+  const { env, pay, login, call, rpc, subscriptions } = fixture();
+  const tester = await pay();
+  const customer = await login(2);
+  delete env.TEST_GITHUB_ID;
+  env.STRIPE_KEY = "sk_live_fixture";
+  assert.equal((await rpc(customer, "account")).mode, "off");
+  assert.equal((await call(customer, "checkout")).status, 503);
+
+  env.ENABLE_LIVE = "true";
+  assert.equal((await rpc(tester, "account")).active, false);
+  for (const op of ["checkout", "portal", "workspace", "sync"])
+    assert.equal((await call(tester, op)).status, 503);
+
+  subscriptions.length = 0;
+  assert.equal((await rpc(customer, "account")).mode, "live");
+  assert.match((await rpc(customer, "checkout")).url, /checkout.stripe/);
+  assert.equal((await call(customer, "workspace")).status, 402);
+  delete env.STRIPE_WEBHOOK_SECRET;
+  assert.equal((await call(customer, "checkout")).status, 503);
+});
